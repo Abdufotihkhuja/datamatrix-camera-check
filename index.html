@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Пост в браузере: проверка</title>
+<!-- Camera DataMatrix check: reads codes locally, sends nothing to any server. -->
+<meta name="robots" content="noindex, nofollow">
+<style>
+:root { --bg:#000; --fg:#fff; --muted:#9aa0a6; --line:#2a2a2a; --green:#22c55e; --yellow:#facc15; --red:#ef4444; --field:#111; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:1100px; margin:0 auto; padding:16px; display:grid; gap:20px; }
+h1 { font-size:20px; margin:0; }
+h2 { font-size:13px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 8px; }
+p { margin:0; }
+.muted { color:var(--muted); }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
+label { display:grid; gap:4px; color:var(--muted); font-size:13px; }
+input, select, button, textarea { font:inherit; color:var(--fg); background:var(--field); border:1px solid #444; padding:8px 10px; }
+button { cursor:pointer; background:#fff; color:#000; border-color:#fff; font-weight:600; }
+button.secondary { background:transparent; color:var(--fg); border-color:#666; }
+button:disabled { opacity:.4; cursor:not-allowed; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid #60a5fa; outline-offset:2px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+th, td { text-align:left; padding:6px 8px 6px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:500; font-size:13px; width:46%; }
+.ok { color:var(--green); } .warn { color:var(--yellow); } .bad { color:var(--red); }
+.count { font:700 72px/1 ui-monospace,Menlo,Consolas,monospace; font-variant-numeric:tabular-nums; }
+.count small { font-size:24px; color:var(--muted); font-weight:500; }
+video { width:100%; max-height:300px; background:#111; display:block; }
+textarea { width:100%; min-height:180px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+.mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; word-break:break-all; }
+.banner { padding:10px 12px; border:1px solid var(--red); color:var(--red); }
+[hidden] { display:none !important; }
+@media (max-width:640px) { .count { font-size:48px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Пост в браузере: проверка</h1>
+    <p class="muted">Страница читает коды DataMatrix с камеры и ничего не отправляет на сервер. Числа ниже нужны, чтобы решить, переносить ли пост в браузер.</p>
+  </header>
+
+  <div class="banner" id="fatal" hidden></div>
+
+  <section>
+    <h2>Источник</h2>
+    <div class="row">
+      <button id="allow">Разрешить камеру</button>
+      <label>Камера<select id="camera" disabled><option value="">сначала разрешите камеру</option></select></label>
+      <label>Кадр<select id="size"><option value="1280x720">1280×720</option><option value="1920x1080">1920×1080</option><option value="640x480">640×480</option></select></label>
+      <label>Чтение кадров<select id="mode"></select></label>
+      <label>Кадров в секунду<input id="fps" type="number" min="1" max="30" value="5" style="width:90px"></label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label>Или видеофайл для проверки без камеры<input id="file" type="file" accept="video/*"></label>
+      <button id="start" disabled>Старт</button>
+      <button id="stop" class="secondary" disabled>Стоп</button>
+    </div>
+    <p class="bad" id="source-error" style="margin-top:8px"></p>
+  </section>
+
+  <div class="grid">
+    <section>
+      <h2>Камера</h2>
+      <video id="video" muted playsinline></video>
+      <p class="muted" id="track-info" style="margin-top:6px">Камера не запущена</p>
+    </section>
+    <section>
+      <h2>Прочитано кодов</h2>
+      <div class="count" id="count">0 <small id="expected"></small></div>
+      <p class="mono muted" id="last" style="margin-top:8px">Поднесите код DataMatrix к камере на 10–20 см</p>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h2>Скорость</h2>
+      <table><tbody id="speed"></tbody></table>
+    </section>
+    <section>
+      <h2>Окно видно и окно скрыто</h2>
+      <table><tbody id="visibility"></tbody></table>
+      <p class="muted" style="margin-top:6px">Для замера сверните окно или переключитесь на другую вкладку на 1–2 минуты, затем вернитесь.</p>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h2>Журнал на диске браузера</h2>
+      <table><tbody id="journal"></tbody></table>
+      <div class="row" style="margin-top:8px"><button class="secondary" id="clear">Очистить журнал</button></div>
+      <p class="muted" style="margin-top:6px">Закройте браузер целиком, откройте страницу снова: «с прошлых запусков» должно показать прежнее число.</p>
+    </section>
+    <section>
+      <h2>Отчёт</h2>
+      <textarea id="report" readonly aria-label="Отчёт для отправки"></textarea>
+      <div class="row" style="margin-top:8px"><button id="copy">Скопировать отчёт</button><span class="muted" id="copied"></span></div>
+    </section>
+  </div>
+</main>
+
+<script type="text/plain" id="worker-source">
+// Фоновый поток: декодер, голосование по кадрам, журнал. Страница только
+// показывает числа, поэтому скрытая вкладка не обязана останавливать чтение.
+const ZXING = "https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.6/dist/es/reader/index.js";
+const SQLITE = "https://cdn.jsdelivr.net/npm/@sqlite.org/sqlite-wasm@3.50.4-build1/sqlite-wasm/jswasm/sqlite3.mjs";
+const CONFIRM_FRAMES = 2, CONFIRM_WINDOW_MS = 1500, EDGE_MARGIN = 0.06, MAX_CODES = 50;
+
+let readBarcodes = null;
+let db = null, insertRead = null, poolUtil = null;
+let journal = { ok: false, error: "ещё не открыт", before: 0, rows: 0, insertMs: [] };
+let canvas = null, ctx = null;
+let running = false, reader = null;
+
+// Код засчитан, когда прочитан
+// в двух кадрах за 1,5 с; выдаётся один раз, пока не пропадёт из кадра.
+const tracks = new Map();
+function vote(at, codes) {
+  const out = [];
+  for (const text of codes) {
+    const track = tracks.get(text) ?? { reads: [], emitted: false, lastSeen: at };
+    if (track.emitted && at - track.lastSeen > CONFIRM_WINDOW_MS) { track.emitted = false; track.reads = []; }
+    track.lastSeen = at;
+    track.reads = [...track.reads.filter((time) => at - time <= CONFIRM_WINDOW_MS), at];
+    if (!track.emitted && track.reads.length >= CONFIRM_FRAMES) { track.emitted = true; out.push(text); }
+    tracks.set(text, track);
+  }
+  for (const [text, track] of tracks) if (at - track.lastSeen > CONFIRM_WINDOW_MS * 2) tracks.delete(text);
+  return out;
+}
+function insideEdge(position, width, height) {
+  const inset = Math.min(width, height) * EDGE_MARGIN;
+  return [position.topLeft, position.topRight, position.bottomRight, position.bottomLeft]
+    .every((p) => p.x >= inset && p.y >= inset && p.x <= width - inset && p.y <= height - inset);
+}
+
+const fresh = () => ({
+  startedAt: 0, endedAt: 0, received: 0, processed: 0, decodeMs: [], frameMs: [], confirmed: [], width: 0, height: 0,
+  visible: true, since: 0, visibleMs: 0, hiddenMs: 0, framesVisible: 0, framesHidden: 0,
+  lastFrameAt: 0, maxGapVisibleMs: 0, maxGapHiddenMs: 0, error: null,
+});
+let run = fresh();
+
+function settle(now) {
+  if (run.since === 0) return;
+  if (run.visible) run.visibleMs += now - run.since; else run.hiddenMs += now - run.since;
+  run.since = now;
+}
+
+const percentile = (values, p) => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] * 10) / 10;
+};
+
+function snapshot() {
+  const now = performance.now();
+  if (running) settle(now);
+  const perSecond = (frames, ms) => (ms < 1000 ? null : Math.round((frames / (ms / 1000)) * 10) / 10);
+  return {
+    type: "stats", running,
+    seconds: run.startedAt === 0 ? 0 : Math.round(((run.endedAt || now) - run.startedAt) / 100) / 10,
+    width: run.width, height: run.height,
+    received: run.received, processed: run.processed,
+    decodeP50: percentile(run.decodeMs, 0.5), decodeP95: percentile(run.decodeMs, 0.95), decodeMax: percentile(run.decodeMs, 1),
+    frameP50: percentile(run.frameMs, 0.5), frameP95: percentile(run.frameMs, 0.95),
+    confirmed: run.confirmed.length, last: run.confirmed.at(-1) ?? null, codes: run.confirmed,
+    visibleSeconds: Math.round(run.visibleMs / 100) / 10, hiddenSeconds: Math.round(run.hiddenMs / 100) / 10,
+    fpsVisible: perSecond(run.framesVisible, run.visibleMs), fpsHidden: perSecond(run.framesHidden, run.hiddenMs),
+    maxGapVisibleMs: Math.round(run.maxGapVisibleMs), maxGapHiddenMs: Math.round(run.maxGapHiddenMs),
+    error: run.error,
+    journal: {
+      ok: journal.ok, error: journal.error, before: journal.before, rows: journal.rows,
+      insertP50: percentile(journal.insertMs, 0.5), insertMax: percentile(journal.insertMs, 1),
+    },
+  };
+}
+
+async function handleFrame(source, width, height) {
+  const started = performance.now();
+  if (canvas === null || canvas.width !== width || canvas.height !== height) {
+    canvas = new OffscreenCanvas(width, height);
+    ctx = canvas.getContext("2d", { willReadFrequently: true });
+  }
+  ctx.drawImage(source, 0, 0, width, height);
+  source.close();
+  const image = ctx.getImageData(0, 0, width, height);
+  const decodeStarted = performance.now();
+  // textMode Plain:
+  // иначе GS1 приходит «(01)…(21)…» и разделитель GS теряется.
+  const results = await readBarcodes(image, { formats: ["DataMatrix"], maxNumberOfSymbols: MAX_CODES, tryHarder: true, textMode: "Plain" });
+  const done = performance.now();
+  const texts = results.filter((r) => r.isValid && r.text !== "" && insideEdge(r.position, width, height)).map((r) => r.text);
+  const at = Date.now();
+  for (const text of vote(at, new Set(texts))) {
+    if (!run.confirmed.includes(text)) run.confirmed.push(text);
+    if (insertRead !== null) {
+      const t = performance.now();
+      insertRead.bind(["камера", text, at]).stepReset();
+      journal.insertMs.push(performance.now() - t);
+      journal.rows += 1;
+    }
+  }
+  run.width = width; run.height = height;
+  run.processed += 1;
+  run.decodeMs.push(done - decodeStarted);
+  run.frameMs.push(done - started);
+  if (run.decodeMs.length > 20000) { run.decodeMs.splice(0, 10000); run.frameMs.splice(0, 10000); }
+  if (run.lastFrameAt !== 0) {
+    const gap = done - run.lastFrameAt;
+    if (run.visible) run.maxGapVisibleMs = Math.max(run.maxGapVisibleMs, gap); else run.maxGapHiddenMs = Math.max(run.maxGapHiddenMs, gap);
+  }
+  run.lastFrameAt = done;
+  if (run.visible) run.framesVisible += 1; else run.framesHidden += 1;
+}
+
+// Чтение потока камеры прямо здесь: без таймеров страницы, которые браузер
+// притормаживает у скрытой вкладки.
+async function pump(readable, fps) {
+  reader = readable.getReader();
+  let next = 0;
+  try {
+    while (running) {
+      const { value: frame, done } = await reader.read();
+      if (done) break;
+      run.received += 1;
+      const now = performance.now();
+      if (now < next) { frame.close(); continue; }
+      next = now + 1000 / fps - 4;
+      await handleFrame(frame, frame.displayWidth, frame.displayHeight);
+    }
+  } catch (error) {
+    run.error = String(error?.message ?? error);
+  } finally {
+    try { await reader.cancel(); } catch {}
+    reader = null;
+  }
+}
+
+async function openJournal() {
+  try {
+    const module = await import(SQLITE);
+    const sqlite3 = await module.default({ print() {}, printErr() {} });
+    // Пул синхронных файлов OPFS: SQLite работает в этом потоке синхронно, и
+    // не требует заголовков COOP/COEP.
+    poolUtil = await sqlite3.installOpfsSAHPoolVfs({ name: "camera-check-journal", initialCapacity: 6 });
+    db = new poolUtil.OpfsSAHPoolDb("/journal.db");
+    db.exec("PRAGMA synchronous = FULL; CREATE TABLE IF NOT EXISTS reads (id INTEGER PRIMARY KEY, source TEXT NOT NULL, raw TEXT NOT NULL, at INTEGER NOT NULL);");
+    const before = Number(db.selectValue("SELECT count(*) FROM reads"));
+    insertRead = db.prepare("INSERT INTO reads (source, raw, at) VALUES (?, ?, ?)");
+    journal = { ok: true, error: null, before, rows: before, insertMs: [] };
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    journal = {
+      ok: false, before: 0, rows: 0, insertMs: [],
+      error: /NoModificationAllowed|Access Handle|locked/i.test(message) ? "журнал открыт в другой вкладке: закройте её" : message,
+    };
+  }
+}
+
+self.onmessage = async ({ data }) => {
+  try {
+    if (data.type === "init") {
+      const started = performance.now();
+      let decoder = { ok: true, error: null, ms: 0 };
+      try {
+        ({ readBarcodes } = await import(ZXING));
+        // Первый вызов скачивает и компилирует WASM: греем заранее, а не на первом кадре.
+        await readBarcodes(new ImageData(16, 16), { formats: ["DataMatrix"] });
+        decoder.ms = Math.round(performance.now() - started);
+      } catch (error) {
+        decoder = { ok: false, error: String(error?.message ?? error), ms: 0 };
+      }
+      await openJournal();
+      self.postMessage({ type: "ready", decoder, stats: snapshot() });
+    } else if (data.type === "start") {
+      run = fresh();
+      tracks.clear();
+      journal.insertMs = [];
+      running = true;
+      run.startedAt = run.since = performance.now();
+      run.visible = data.visible;
+      if (data.readable) void pump(data.readable, data.fps);
+    } else if (data.type === "frame") {
+      run.received += 1;
+      try {
+        if (running) await handleFrame(data.bitmap, data.bitmap.width, data.bitmap.height); else data.bitmap.close();
+      } finally {
+        self.postMessage({ type: "frame-done" });
+      }
+    } else if (data.type === "visibility") {
+      settle(performance.now());
+      run.visible = data.visible;
+    } else if (data.type === "stop") {
+      settle(performance.now());
+      running = false;
+      run.endedAt = performance.now();
+      run.since = 0;
+      if (reader !== null) { try { await reader.cancel(); } catch {} }
+      self.postMessage(snapshot());
+    } else if (data.type === "clear") {
+      if (db !== null) { db.exec("DELETE FROM reads"); journal.before = 0; journal.rows = 0; }
+      self.postMessage(snapshot());
+    } else if (data.type === "stats") {
+      self.postMessage(snapshot());
+    }
+  } catch (error) {
+    run.error = String(error?.message ?? error);
+    self.postMessage(snapshot());
+  }
+};
+</script>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const rows = (id, list) => { $(id).innerHTML = list.map(([k, v]) => "<tr><th>" + esc(k) + "</th><td>" + v + "</td></tr>").join(""); };
+const dash = (value, unit = "") => (value === null || value === undefined ? "—" : esc(value) + unit);
+// GS (0x1D) невидим: в строке кода показываем его как ␝.
+const visibleCode = (text) => String(text).replace(/\x1d/g, "␝");
+
+const streamSupported = typeof MediaStreamTrackProcessor === "function";
+$("mode").innerHTML =
+  (streamSupported ? '<option value="stream">поток в фоне (не зависит от вкладки)</option>' : "") +
+  '<option value="timer">таймер страницы</option>';
+if (params.get("mode")) $("mode").value = params.get("mode");
+if (params.get("fps")) $("fps").value = params.get("fps");
+if (params.get("size")) $("size").value = params.get("size");
+
+let worker = null, ready = false, running = false;
+let stream = null, timer = null, busy = false, wakeLock = null;
+let decoderInfo = null, last = null, expected = null, storage = { persisted: null, quotaMb: null };
+let trackSettings = null, sourceLabel = null, wakeLockState = "не запрашивали";
+
+function fatal(message) { $("fatal").hidden = false; $("fatal").textContent = message; }
+
+function render() {
+  const s = last;
+  $("start").disabled = !ready || running || (!$("camera").value && !fileUrl);
+  $("stop").disabled = !running;
+  if (!s) return;
+  $("count").firstChild.textContent = s.confirmed + " ";
+  if (expected) {
+    const found = expected.filter((code) => s.codes.includes(code)).length;
+    $("expected").textContent = "из " + expected.length + " ожидаемых: " + found + ", лишних " + s.codes.filter((code) => !expected.includes(code)).length;
+  }
+  if (s.last) $("last").textContent = visibleCode(s.last);
+  rows("speed", [
+    ["Декодер загружен", decoderInfo?.ok ? '<span class="ok">да</span>, ' + esc(decoderInfo.ms) + " мс" : '<span class="bad">' + esc(decoderInfo?.error ?? "нет") + "</span>"],
+    ["Кадр", s.width ? esc(s.width) + "×" + esc(s.height) : "—"],
+    ["Идёт", dash(s.seconds, " с")],
+    ["Кадров от камеры", esc(s.received)],
+    ["Кадров прочитано", esc(s.processed)],
+    ["Декодирование p50 / p95 / макс", dash(s.decodeP50) + " / " + dash(s.decodeP95) + " / " + dash(s.decodeMax, " мс")],
+    ["Кадр целиком p50 / p95", dash(s.frameP50) + " / " + dash(s.frameP95, " мс")],
+    ["Экран не засыпает", esc(wakeLockState)],
+    ["Ошибка", s.error ? '<span class="bad">' + esc(s.error) + "</span>" : "нет"],
+  ]);
+  const hiddenTone = s.fpsHidden === null ? "" : s.fpsVisible && s.fpsHidden >= s.fpsVisible * 0.8 ? "ok" : "bad";
+  rows("visibility", [
+    ["Сейчас", document.visibilityState === "visible" ? "окно видно" : "окно скрыто"],
+    ["Окно видно", dash(s.visibleSeconds, " с") + " · " + dash(s.fpsVisible, " к/с")],
+    ["Окно скрыто", dash(s.hiddenSeconds, " с") + ' · <span class="' + hiddenTone + '">' + dash(s.fpsHidden, " к/с") + "</span>"],
+    ["Самая длинная пауза, видно", dash(s.maxGapVisibleMs, " мс")],
+    ["Самая длинная пауза, скрыто", dash(s.maxGapHiddenMs, " мс")],
+  ]);
+  const j = s.journal;
+  rows("journal", [
+    ["Журнал SQLite", j.ok ? '<span class="ok">открыт</span>' : '<span class="bad">' + esc(j.error) + "</span>"],
+    ["С прошлых запусков", esc(j.before) + " записей"],
+    ["Сейчас в журнале", esc(j.rows) + " записей"],
+    ["Запись кода p50 / макс", dash(j.insertP50) + " / " + dash(j.insertMax, " мс")],
+    ["Постоянное хранилище", storage.persisted === null ? "—" : storage.persisted ? '<span class="ok">да</span>' : '<span class="warn">нет: браузер может очистить при нехватке места</span>'],
+    ["Доступно места", dash(storage.quotaMb, " МБ")],
+  ]);
+  $("report").value = JSON.stringify(report(), null, 1);
+}
+
+function report() {
+  const s = last ?? {};
+  const { codes, type, ...numbers } = s;
+  return {
+    spike: "camera-datamatrix-check", at: new Date().toISOString(),
+    userAgent: navigator.userAgent, platform: navigator.userAgentData?.platform ?? navigator.platform,
+    cores: navigator.hardwareConcurrency ?? null, memoryGb: navigator.deviceMemory ?? null,
+    secureContext: window.isSecureContext, streamApi: streamSupported,
+    source: sourceLabel, track: trackSettings, mode: $("mode").value, targetFps: Number($("fps").value),
+    decoder: decoderInfo, wakeLock: wakeLockState, storage,
+    expected: expected ? { total: expected.length, found: expected.filter((code) => (codes ?? []).includes(code)).length } : null,
+    ...numbers,
+  };
+}
+
+function boot() {
+  if (!window.isSecureContext) { fatal("Страница открыта не по HTTPS и не с localhost: браузер не даст камеру."); return; }
+  const blob = new Blob([$("worker-source").textContent], { type: "text/javascript" });
+  try {
+    worker = new Worker(URL.createObjectURL(blob), { type: "module" });
+  } catch (error) {
+    fatal("Браузер не запустил фоновый поток: " + error.message);
+    return;
+  }
+  worker.onerror = (event) => fatal("Фоновый поток упал: " + (event.message || "нет подробностей"));
+  worker.onmessage = ({ data }) => {
+    if (data.type === "ready") {
+      decoderInfo = data.decoder;
+      ready = data.decoder.ok;
+      last = data.stats;
+      if (!ready) fatal("Декодер не загрузился: " + data.decoder.error);
+      render();
+      if (ready && params.get("autostart") === "1" && fileUrl) void start();
+    } else if (data.type === "stats") {
+      last = data;
+      render();
+    } else if (data.type === "frame-done") {
+      busy = false;
+    }
+  };
+  worker.postMessage({ type: "init" });
+  // Числа на экране: раз в секунду, только пока вкладка видна.
+  setInterval(() => { if (document.visibilityState === "visible") worker.postMessage({ type: "stats" }); }, 1000);
+  document.addEventListener("visibilitychange", () => {
+    worker.postMessage({ type: "visibility", visible: document.visibilityState === "visible" });
+    if (document.visibilityState === "visible") { worker.postMessage({ type: "stats" }); if (running) void keepAwake(); }
+  });
+  void (async () => {
+    try {
+      const persisted = (await navigator.storage?.persist?.()) ?? false;
+      const estimate = await navigator.storage?.estimate?.();
+      storage = { persisted, quotaMb: estimate?.quota ? Math.round(estimate.quota / 1048576) : null };
+    } catch { storage = { persisted: false, quotaMb: null }; }
+    render();
+  })();
+}
+
+async function keepAwake() {
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLockState = "да";
+  } catch (error) {
+    wakeLockState = "нет: " + (error?.message ?? "браузер не умеет");
+  }
+}
+
+async function listCameras() {
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+  $("camera").innerHTML = devices.map((d, i) => '<option value="' + esc(d.deviceId) + '">' + esc(d.label || "Камера " + (i + 1)) + "</option>").join("") || '<option value="">камер не найдено</option>';
+  $("camera").disabled = devices.length === 0;
+  render();
+}
+
+function cameraError(error) {
+  const name = error?.name ?? "";
+  if (name === "NotAllowedError") return "Доступ к камере запрещён: нажмите на значок камеры в адресной строке и разрешите.";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "Камера не найдена: подключите её и нажмите «Разрешить камеру» ещё раз.";
+  if (name === "NotReadableError") return "Камера занята другой программой (Zoom, Teams, другая вкладка): закройте её.";
+  return "Камера не открылась: " + (error?.message ?? name);
+}
+
+$("allow").onclick = async () => {
+  $("source-error").textContent = "";
+  try {
+    const probe = await navigator.mediaDevices.getUserMedia({ video: true });
+    probe.getTracks().forEach((track) => track.stop());
+    await listCameras();
+  } catch (error) {
+    $("source-error").textContent = cameraError(error);
+  }
+};
+
+let fileUrl = params.get("video");
+$("file").onchange = () => {
+  const file = $("file").files[0];
+  fileUrl = file ? URL.createObjectURL(file) : null;
+  render();
+};
+
+async function start() {
+  $("source-error").textContent = "";
+  const video = $("video");
+  const fps = Math.max(1, Math.min(30, Number($("fps").value) || 5));
+  try {
+    if (fileUrl) {
+      video.srcObject = null;
+      video.src = fileUrl;
+      video.loop = true;
+      await video.play();
+      stream = video.captureStream();
+      sourceLabel = "видеофайл";
+    } else {
+      const [width, height] = $("size").value.split("x").map(Number);
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: $("camera").value }, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30 } },
+      });
+      video.srcObject = stream;
+      await video.play();
+      sourceLabel = $("camera").selectedOptions[0]?.textContent ?? "камера";
+    }
+  } catch (error) {
+    $("source-error").textContent = cameraError(error);
+    return;
+  }
+  const track = stream.getVideoTracks()[0];
+  const settings = track.getSettings();
+  trackSettings = { width: settings.width ?? video.videoWidth, height: settings.height ?? video.videoHeight, frameRate: settings.frameRate ? Math.round(settings.frameRate) : null };
+  $("track-info").textContent = sourceLabel + " · " + trackSettings.width + "×" + trackSettings.height + (trackSettings.frameRate ? " · " + trackSettings.frameRate + " к/с" : "");
+  track.onended = () => { $("source-error").textContent = "Камера отключилась: проверьте кабель."; stop(); };
+  running = true;
+  const visible = document.visibilityState === "visible";
+  if ($("mode").value === "stream" && streamSupported) {
+    const readable = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable;
+    worker.postMessage({ type: "start", fps, visible, readable }, [readable]);
+  } else {
+    worker.postMessage({ type: "start", fps, visible });
+    busy = false;
+    timer = setInterval(async () => {
+      if (busy || video.readyState < 2) return;
+      busy = true;
+      try {
+        const bitmap = await createImageBitmap(video);
+        worker.postMessage({ type: "frame", bitmap }, [bitmap]);
+      } catch { busy = false; }
+    }, 1000 / fps);
+  }
+  void keepAwake();
+  render();
+  const seconds = Number(params.get("seconds"));
+  if (seconds > 0) setTimeout(stop, seconds * 1000);
+}
+
+function stop() {
+  if (!running) return;
+  running = false;
+  clearInterval(timer);
+  timer = null;
+  worker.postMessage({ type: "stop" });
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = null;
+  $("video").pause();
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+  document.title = "Пост в браузере: замер окончен";
+  render();
+}
+
+$("start").onclick = () => void start();
+$("stop").onclick = stop;
+$("clear").onclick = () => worker.postMessage({ type: "clear" });
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("report").value);
+    $("copied").textContent = "Скопировано";
+  } catch {
+    $("report").select();
+    $("copied").textContent = "Выделено: нажмите Ctrl+C";
+  }
+};
+
+if (params.get("codes")) {
+  fetch(params.get("codes")).then((r) => r.json()).then((list) => { expected = list; render(); }).catch(() => {});
+}
+boot();
+</script>
+</body>
+</html>
