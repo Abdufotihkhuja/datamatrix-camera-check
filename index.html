@@ -67,7 +67,7 @@ textarea { width:100%; min-height:180px; font:12px/1.4 ui-monospace,Menlo,Consol
     <section>
       <h2>Камера</h2>
       <video id="video" muted playsinline></video>
-      <p class="muted" id="track-info" style="margin-top:6px">Камера не запущена</p>
+      <p class="muted" id="track-info" style="margin-top:6px">Камера не запущена: нажмите «Разрешить камеру»</p>
     </section>
     <section>
       <h2>Прочитано кодов</h2>
@@ -221,11 +221,12 @@ async function handleFrame(source, width, height) {
 // Чтение потока камеры прямо здесь: без таймеров страницы, которые браузер
 // притормаживает у скрытой вкладки.
 async function pump(readable, fps) {
-  reader = readable.getReader();
+  const own = readable.getReader();
+  reader = own;
   let next = 0;
   try {
-    while (running) {
-      const { value: frame, done } = await reader.read();
+    while (running && reader === own) {
+      const { value: frame, done } = await own.read();
       if (done) break;
       run.received += 1;
       const now = performance.now();
@@ -236,8 +237,8 @@ async function pump(readable, fps) {
   } catch (error) {
     run.error = String(error?.message ?? error);
   } finally {
-    try { await reader.cancel(); } catch {}
-    reader = null;
+    try { await own.cancel(); } catch {}
+    if (reader === own) reader = null;
   }
 }
 
@@ -336,6 +337,8 @@ let worker = null, ready = false, running = false;
 let stream = null, timer = null, busy = false, wakeLock = null;
 let decoderInfo = null, last = null, expected = null, storage = { persisted: null, quotaMb: null };
 let trackSettings = null, sourceLabel = null, wakeLockState = "не запрашивали";
+// Камеру разрешили раньше, чем загрузился декодер: стартуем, когда он будет готов.
+let startWhenReady = false;
 
 function fatal(message) { $("fatal").hidden = false; $("fatal").textContent = message; }
 
@@ -413,7 +416,7 @@ function boot() {
       last = data.stats;
       if (!ready) fatal("Декодер не загрузился: " + data.decoder.error);
       render();
-      if (ready && params.get("autostart") === "1" && fileUrl) void start();
+      if (ready && ((params.get("autostart") === "1" && fileUrl) || startWhenReady)) void start();
     } else if (data.type === "stats") {
       last = data;
       render();
@@ -468,6 +471,8 @@ $("allow").onclick = async () => {
     const probe = await navigator.mediaDevices.getUserMedia({ video: true });
     probe.getTracks().forEach((track) => track.stop());
     await listCameras();
+    // 14.12.2026: после разрешения экран оставался чёрным, пока не нажмёшь «Старт».
+    if ($("camera").value && !running) { if (ready) void start(); else startWhenReady = true; }
   } catch (error) {
     $("source-error").textContent = cameraError(error);
   }
@@ -549,6 +554,10 @@ function stop() {
 }
 
 $("start").onclick = () => void start();
+// Другая камера или размер кадра во время чтения: перезапуск с новыми настройками.
+const restart = () => { if (running && !fileUrl) { stop(); void start(); } };
+$("camera").onchange = restart;
+$("size").onchange = restart;
 $("stop").onclick = stop;
 $("clear").onclick = () => worker.postMessage({ type: "clear" });
 $("copy").onclick = async () => {
