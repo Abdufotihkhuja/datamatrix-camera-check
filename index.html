@@ -51,7 +51,7 @@ textarea { width:100%; min-height:180px; font:12px/1.4 ui-monospace,Menlo,Consol
     <div class="row">
       <button id="allow">Разрешить камеру</button>
       <label>Камера<select id="camera" disabled><option value="">сначала разрешите камеру</option></select></label>
-      <label>Кадр<select id="size"><option value="1280x720">1280×720</option><option value="1920x1080">1920×1080</option><option value="640x480">640×480</option></select></label>
+      <label>Кадр<select id="size"><option value="1920x1080">1920×1080</option><option value="1280x720">1280×720</option><option value="640x480">640×480</option></select></label>
       <label>Чтение кадров<select id="mode"></select></label>
       <label>Кадров в секунду<input id="fps" type="number" min="1" max="30" value="5" style="width:90px"></label>
     </div>
@@ -72,7 +72,8 @@ textarea { width:100%; min-height:180px; font:12px/1.4 ui-monospace,Menlo,Consol
     <section>
       <h2>Прочитано кодов</h2>
       <div class="count" id="count">0 <small id="expected"></small></div>
-      <p class="mono muted" id="last" style="margin-top:8px">Поднесите код DataMatrix к камере на 10–20 см</p>
+      <p class="mono muted" id="last" style="margin-top:8px">Покажите камере код DataMatrix и держите неподвижно 2 секунды</p>
+      <p class="warn" id="hint" style="margin-top:8px"></p>
     </section>
   </div>
 
@@ -142,6 +143,7 @@ const fresh = () => ({
   startedAt: 0, endedAt: 0, received: 0, processed: 0, decodeMs: [], frameMs: [], confirmed: [], width: 0, height: 0,
   visible: true, since: 0, visibleMs: 0, hiddenMs: 0, framesVisible: 0, framesHidden: 0,
   lastFrameAt: 0, maxGapVisibleMs: 0, maxGapHiddenMs: 0, error: null,
+  unreadable: 0, unreadableSide: 0, unreadableAt: 0, readSides: [],
 });
 let run = fresh();
 
@@ -173,6 +175,8 @@ function snapshot() {
     fpsVisible: perSecond(run.framesVisible, run.visibleMs), fpsHidden: perSecond(run.framesHidden, run.hiddenMs),
     maxGapVisibleMs: Math.round(run.maxGapVisibleMs), maxGapHiddenMs: Math.round(run.maxGapHiddenMs),
     error: run.error,
+    unreadable: run.unreadable, unreadableSide: run.unreadableSide, unreadableRecently: Date.now() - run.unreadableAt < 3000,
+    readSideMin: run.readSides.length ? Math.min(...run.readSides) : null, readSideMax: run.readSides.length ? Math.max(...run.readSides) : null,
     journal: {
       ok: journal.ok, error: journal.error, before: journal.before, rows: journal.rows,
       insertP50: percentile(journal.insertMs, 0.5), insertMax: percentile(journal.insertMs, 1),
@@ -192,10 +196,16 @@ async function handleFrame(source, width, height) {
   const decodeStarted = performance.now();
   // textMode Plain:
   // иначе GS1 приходит «(01)…(21)…» и разделитель GS теряется.
-  const results = await readBarcodes(image, { formats: ["DataMatrix"], maxNumberOfSymbols: MAX_CODES, tryHarder: true, textMode: "Plain" });
+  const results = await readBarcodes(image, { formats: ["DataMatrix"], maxNumberOfSymbols: MAX_CODES, tryHarder: true, textMode: "Plain", returnErrors: true });
   const done = performance.now();
-  const texts = results.filter((r) => r.isValid && r.text !== "" && insideEdge(r.position, width, height)).map((r) => r.text);
   const at = Date.now();
+  const side = (r) => Math.round(Math.hypot(r.position.topRight.x - r.position.topLeft.x, r.position.topRight.y - r.position.topLeft.y));
+  // Код найден, но не разобран: мелкий или не в фокусе. Оператору нужна причина, а не ноль на счётчике.
+  const broken = results.filter((r) => !r.isValid);
+  if (broken.length > 0) { run.unreadable += 1; run.unreadableSide = side(broken[0]); run.unreadableAt = at; }
+  const valid = results.filter((r) => r.isValid && r.text !== "" && insideEdge(r.position, width, height));
+  for (const r of valid) { run.readSides.push(side(r)); if (run.readSides.length > 200) run.readSides.shift(); }
+  const texts = valid.map((r) => r.text);
   for (const text of vote(at, new Set(texts))) {
     if (!run.confirmed.includes(text)) run.confirmed.push(text);
     if (insertRead !== null) {
@@ -353,6 +363,9 @@ function render() {
     $("expected").textContent = "из " + expected.length + " ожидаемых: " + found + ", лишних " + s.codes.filter((code) => !expected.includes(code)).length;
   }
   if (s.last) $("last").textContent = visibleCode(s.last);
+  $("hint").textContent = s.unreadableRecently
+    ? "Код в кадре, но слишком мелкий или не в фокусе (" + s.unreadableSide + " px). Поднесите ближе; если размывается, отодвиньте на 25–35 см и выберите кадр 1920×1080."
+    : "";
   rows("speed", [
     ["Декодер загружен", decoderInfo?.ok ? '<span class="ok">да</span>, ' + esc(decoderInfo.ms) + " мс" : '<span class="bad">' + esc(decoderInfo?.error ?? "нет") + "</span>"],
     ["Кадр", s.width ? esc(s.width) + "×" + esc(s.height) : "—"],
@@ -361,6 +374,8 @@ function render() {
     ["Кадров прочитано", esc(s.processed)],
     ["Декодирование p50 / p95 / макс", dash(s.decodeP50) + " / " + dash(s.decodeP95) + " / " + dash(s.decodeMax, " мс")],
     ["Кадр целиком p50 / p95", dash(s.frameP50) + " / " + dash(s.frameP95, " мс")],
+    ["Код найден, но не разобран", esc(s.unreadable) + " кадров" + (s.unreadableSide ? " · ширина " + esc(s.unreadableSide) + " px" : "")],
+    ["Ширина прочитанных кодов", s.readSideMin === null ? "—" : esc(s.readSideMin) + "–" + esc(s.readSideMax) + " px"],
     ["Экран не засыпает", esc(wakeLockState)],
     ["Ошибка", s.error ? '<span class="bad">' + esc(s.error) + "</span>" : "нет"],
   ]);
