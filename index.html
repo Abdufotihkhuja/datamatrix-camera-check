@@ -516,6 +516,7 @@ async function start() {
   $("track-info").textContent = sourceLabel + " · " + trackSettings.width + "×" + trackSettings.height + (trackSettings.frameRate ? " · " + trackSettings.frameRate + " к/с" : "");
   track.onended = () => { $("source-error").textContent = "Камера отключилась: проверьте кабель."; stop(); };
   running = true;
+  document.title = "Пост в браузере: идёт чтение";
   const visible = document.visibilityState === "visible";
   if ($("mode").value === "stream" && streamSupported) {
     const readable = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable;
